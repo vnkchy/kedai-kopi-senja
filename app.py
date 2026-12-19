@@ -557,6 +557,206 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
     )
 
 
+def render_tab_upload_data() -> None:
+    st.header("1. Upload File Data UMKM")
+
+    uploaded_file = st.file_uploader(
+        "Upload file data penjualan (.csv atau .xlsx)",
+        type=["csv", "xlsx"],
+        help="Unupload file harus memiliki kolom 'Total_Cup' atau kolom numerik lain untuk disimulasikan.",
+    )
+
+    if uploaded_file is not None:
+        # Baca file sesuai ekstensi
+        if uploaded_file.name.endswith(".csv"):
+            uploaded_df = pd.read_csv(uploaded_file)
+        else:
+            uploaded_df = pd.read_excel(uploaded_file, engine="openpyxl")
+
+        st.success("File berhasil di-upload!")
+
+        # 2. Preview 5 baris pertama
+        st.subheader("2. Preview Data (5 bar pertama)")
+        st.dataframe(uploaded_df.head(), width="stretch", hide_index=True)
+
+        # 3. Dropdown pilihan kolom numerik
+        numeric_cols = uploaded_df.select_dtypes(include=[np.number]).columns.tolist()
+        if not numeric_cols:
+            st.error("Tidak ditemukan kolom numerik di file yang di-upload. Pastikan file berisi data angka.")
+            return
+
+        selected_col = st.selectbox(
+            "Pilih kolom angka yang ingin dianalisis dan disimulasikan",
+            options=numeric_cols,
+            index=numeric_cols.index("Total_Cup") if "Total_Cup" in numeric_cols else 0,
+            help="Pilih kolom yang akan digunakan untuk distribusi probabilitas dan simulasi Monte Carlo.",
+        )
+
+        series_selected = uploaded_df[selected_col]
+
+        # 4. Ringkasan statistik deskriptif
+        st.subheader("3. Ringkasan Statistik Deskriptif")
+        rata = float(series_selected.mean())
+        minimum = float(series_selected.min())
+        maksimum = float(series_selected.max())
+        std_dev = float(series_selected.std())
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Rata-rata", f"{rata:,.2f}")
+        c2.metric("Minimum", f"{minimum:,.2f}")
+        c3.metric("Maksimum", f"{maksimum:,.2f}")
+        c4.metric("Standar Deviasi", f"{std_dev:,.2f}")
+
+        st.divider()
+
+        # 5. Grafik histogram dari kolom yang dipilih
+        st.subheader("4. Histogram Distribusi Kolom Terpilih")
+        fig_hist, ax_hist = plt.subplots(figsize=(8, 4))
+        ax_hist.hist(series_selected, bins=max(1, int(np.sqrt(len(series_selected)))), color="#0ea5e9", edgecolor="white")
+        ax_hist.set_title(f"Histogram: {selected_col}")
+        ax_hist.set_xlabel(selected_col)
+        ax_hist.set_ylabel("Frekuensi")
+        ax_hist.grid(axis="y", alpha=0.25)
+        fig_hist.tight_layout()
+        st.pyplot(fig_hist)
+        plt.close(fig_hist)
+
+        st.divider()
+
+        # Simulasi Monte Carlo sederhana
+        st.subheader("5. Simulasi Monte Carlo")
+
+        # Hitung distribusi probabilitas menggunakan fungsi yang sudah ada
+        from streamlit.runtime.state import SessionState
+
+        # Gunakan mode "Nilai Unik" untuk data yang tidak terlalu banyak nilai unik
+        dist_df = buat_distribusi_probabilitas(series_selected, "Nilai Unik")
+        kolom_tampil = [kol for kol in dist_df.columns if not kol.startswith("_")]
+        config_dist = {
+            "Probabilitas": st.column_config.NumberColumn("Probabilitas", format="%.4f"),
+            "Probabilitas Kumulatif": st.column_config.NumberColumn("Probabilitas Kumulatif", format="%.4f"),
+        }
+        if "Nilai Tengah" in kolom_tampil:
+            config_dist["Nilai Tengah"] = st.column_config.NumberColumn("Nilai Tengah", format="%.1f")
+
+        st.write("**Tabel Distribusi Probabilitas**")
+        st.dataframe(
+            dist_df[kolom_tampil],
+            width="stretch",
+            hide_index=True,
+            column_config=config_dist,
+        )
+
+        # Slider jumlah hari simulasi
+        n_sim_hari = st.slider(
+            "Jumlah hari simulasi Monte Carlo",
+            min_value=7,
+            max_value=30,
+            value=14,
+            step=1,
+            key="slider_mc_upload_hari",
+        )
+
+        # Tombol jalankan simulasi
+        if "mc_rng_upload" not in st.session_state:
+            st.session_state["mc_rng_upload"] = np.random.default_rng(42)
+        if "mc_u_ints_upload" not in st.session_state:
+            st.session_state["mc_u_ints_upload"] = st.session_state["mc_rng_upload"].integers(
+                1, SKALA_ACAK + 1, size=n_sim_hari
+            )
+
+        jalankan_upload = st.button("Jalankan Simulasi Monte Carlo", type="primary", key="btn_jalankan_upload")
+
+        if jalankan_upload:
+            st.session_state["mc_u_ints_upload"] = st.session_state["mc_rng_upload"].integers(
+                1, SKALA_ACAK + 1, size=n_sim_hari
+            )
+
+        # Ambil bilangan acak yang sudah disimpan
+        u_ints = st.session_state["mc_u_ints_upload"]
+
+        # Jalankan simulasi
+        hasil_df = jalankan_simulasi_monte_carlo(dist_df, u_ints)
+
+        st.divider()
+
+        st.header("6. Tabel Hasil Simulasi Harian")
+        st.dataframe(
+            hasil_df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Bilangan Acak": st.column_config.NumberColumn("Bilangan Acak", format="%.4f")
+            },
+        )
+
+        st.divider()
+
+        st.header("7. Hasil Simulasi Monte Carlo")
+        rata_simulasi = float(hasil_df["Hasil Prediksi Cup Terjual"].mean())
+        min_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].min())
+        max_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].max())
+        total_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].sum())
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Rata-rata Simulasi", f"{rata_simulasi:,.2f} {selected_col}/hari")
+        c2.metric("Min Simulasi", f"{min_simulasi} {selected_col}")
+        c3.metric("Max Simulasi", f"{max_simulasi} {selected_col}")
+
+        # Metrik total
+        c4 = st.column([1])[0]
+        c4.metric("Total Simulasi", f"{total_simulasi:,} {selected_col}")
+
+        # Histogram hasil simulasi
+        st.subheader("Distribusi Hasil Simulasi Monte Carlo")
+        fig_sim, ax_sim = plt.subplots(figsize=(8, 4))
+        ax_sim.hist(
+            hasil_df["Hasil Prediksi Cup Terjual"],
+            bins=max(1, int(np.sqrt(len(hasil_df)))),
+            color="#0ea5e9",
+            edgecolor="white",
+            alpha=0.8,
+        )
+        ax_sim.axvline(
+            rata_simulasi,
+            linestyle="--",
+            color="#dc2626",
+            linewidth=2,
+            label=f"Rata-rata: {rata_simulasi:,.2f}",
+        )
+        ax_sim.set_title(f"Distribusi {n_sim_hari} Iterasi Simulasi Monte Carlo")
+        ax_sim.set_xlabel(f"Jumlah {selected_col} terjual")
+        ax_sim.set_ylabel("Frekuensi hari")
+        ax_sim.grid(axis="y", alpha=0.25)
+        ax_sim.legend()
+        fig_sim.tight_layout()
+        st.pyplot(fig_sim)
+        plt.close(fig_sim)
+
+        # Perbandingan rata-rata data unggah vs rata-rata historis 30 hari
+        st.subheader("Perbandingan Data Asli (30 hari) vs Simulasi Monte Carlo")
+        rata_asli_30 = float(df["Total_Cup"].mean())  # masih pakai data original untuk reference
+
+        c1, c2 = st.columns(2)
+        c1.metric("Rata-rata Data Asli 30 hari", f"{rata_asli_30:,.2f} cup/hari")
+        c2.metric(
+            f"Rata-rata Simulasi ({n_sim_hari} hari)",
+            f"{rata_simulasi:,.2f} {selected_col}/hari",
+            delta=f"{rata_simulasi - rata_asli_30:+.2f} cup/hari",
+        )
+
+        st.markdown(
+            f"""
+- Simulasi Monte Carlo selama **{n_sim_hari} hari** menghasilkan rata-rata **{rata_simulasi:,.2f} {selected_col} per hari**.
+- Distribusi hasil didasarkan pada probabilitas historis dari kolom **{selected_col}** yang di-upload.
+- Gunakan hasil ini untuk merencanakan persediaan stok dan estimasi penjualan masa depan.
+"""
+        )
+    else:
+        # Jika belum ada file di-upload, tampilkan petunjuk
+        st.info("Silakan upload file .csv atau .xlsx di bagian atas untuk memulai analisis.")
+
+
 df = muat_data(str(DATA_PATH))
 
 st.title("Prediksi Penjualan Harian UMKM - Kedai Kopi Senja")
@@ -566,10 +766,11 @@ st.markdown(
 )
 st.caption("Tugas kuliah Simulasi dan Pemodelan - data bersifat ilustratif.")
 
-tab1, tab2 = st.tabs(
+tab1, tab2, tab3 = st.tabs(
     [
         "Tugas 1: Eksplorasi & Prediksi (Regresi)",
         "Tugas 2: Probabilitas & Monte Carlo",
+        "Tab 3: Upload Data UMKM Lain",
     ]
 )
 
@@ -578,3 +779,6 @@ with tab1:
 
 with tab2:
     render_tab_monte_carlo(df)
+
+with tab3:
+    render_tab_upload_data()
