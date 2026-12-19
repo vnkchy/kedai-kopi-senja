@@ -704,7 +704,7 @@ def render_tab_upload_data() -> None:
         c3.metric("Max Simulasi", f"{max_simulasi} {selected_col}")
 
         # Metrik total
-        c4 = st.column([1])[0]
+        c4 = st.columns([1])[0]
         c4.metric("Total Simulasi", f"{total_simulasi:,} {selected_col}")
 
         # Histogram hasil simulasi
