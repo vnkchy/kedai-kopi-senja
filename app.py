@@ -367,7 +367,7 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
             key="slider_mc_iterasi",
         )
 
-    col_btn = st.column([1], vertical_alignment="bottom")
+    col_btn = st.columns([1], gap="small")[0]
     with col_btn:
         jalankan = st.button("Jalankan Simulasi", type="primary", key="btn_jalankan_mc")
 
