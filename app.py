@@ -311,7 +311,7 @@ def render_tab_regresi(df: pd.DataFrame) -> None:
 
 
 def render_tab_monte_carlo(df: pd.DataFrame) -> None:
-    """Render Tab 2: Tabel distribusi probabilitas dan simulasi Monte Carlo."""
+    """Render Tab 2: Tabel distribui probabilitas dan simulasi Monte Carlo (versi interaktif kalkulator)."""
     st.header("1. Tabel Distribusi Probabilitas Total_Cup")
     mode_distribusi = st.radio(
         "Pengelompokan data Total_Cup",
@@ -347,8 +347,8 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
     st.divider()
 
     st.header("2. Parameter Simulasi Monte Carlo")
-    col_slider, col_btn = st.columns([3, 1], vertical_alignment="bottom")
-    with col_slider:
+    col_slider1, col_slider2 = st.columns(2, vertical_alignment="bottom")
+    with col_slider1:
         n_sim_hari = st.slider(
             "Jumlah hari simulasi Monte Carlo",
             min_value=7,
@@ -357,6 +357,17 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
             step=1,
             key="slider_mc_hari",
         )
+    with col_slider2:
+        n_iterasi = st.slider(
+            "Jumlah Iterasi/Percobaan",
+            min_value=1,
+            max_value=1000,
+            value=10,
+            step=1,
+            key="slider_mc_iterasi",
+        )
+
+    col_btn = st.column([1], vertical_alignment="bottom")
     with col_btn:
         jalankan = st.button("Jalankan Simulasi", type="primary", key="btn_jalankan_mc")
 
@@ -367,12 +378,14 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
             1, SKALA_ACAK + 1, size=n_sim_hari
         )
         st.session_state["mc_n_hari"] = n_sim_hari
+        st.session_state["mc_n_iterasi"] = n_iterasi
 
     n_aktif = st.session_state["mc_n_hari"]
-    if n_sim_hari != n_aktif:
+    n_iter = st.session_state["mc_n_iterasi"]
+    if n_sim_hari != n_aktif or n_iterasi != n_aktif:
         st.info(
-            f"Slider diatur ke {n_sim_hari} hari. Klik **Jalankan Simulasi** untuk menjalankan "
-            f"simulasi {n_sim_hari} hari dengan bilangan acak baru."
+            f"Parameter diatur ke {n_sim_hari} hari dan {n_iterasi} iterasi. "
+            "Klik **Jalankan Simulasi** untuk menjalankan simulasi dengan parameter baru."
         )
 
     hasil_df = jalankan_simulasi_monte_carlo(dist_df, st.session_state["mc_u_ints"])
@@ -389,11 +402,90 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
     )
     st.divider()
 
-    st.header("4. Perbandingan Data Asli vs Simulasi Monte Carlo")
-    rata_asli = float(df["Total_Cup"].mean())
+    st.header("4. Hasil Simulasi Monte Carlo")
     rata_simulasi = float(hasil_df["Hasil Prediksi Cup Terjual"].mean())
-    selisih = rata_simulasi - rata_asli
+    min_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].min())
+    max_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].max())
     total_simulasi = int(hasil_df["Hasil Prediksi Cup Terjual"].sum())
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Rata-rata Simulasi", f"{rata_simulasi:,.2f} cup/hari")
+    c2.metric("Min Simulasi", f"{min_simulasi} cup")
+    c3.metric("Max Simulasi", f"{max_simulasi} cup")
+    c4.metric("Total Cup Simulasi", f"{total_simulasi:,} cup")
+
+    st.subheader("Probabilitas Penjualan Melebihi Target")
+    target_cup = st.number_input(
+        "Target Total_Cup",
+        min_value=int(df["Total_Cup"].min()),
+        max_value=int(df["Total_Cup"].max()),
+        value=int(rata_simulasi),
+        step=1,
+        key="input_target_cup",
+    )
+
+    # Hitung probabilitas dari iterasi sebelumnya (atau hitung ulang jika perlu)
+    if "mc_target_prob" not in st.session_state or "mc_u_ints" in st.session_state and st.session_state.get("mc_n_iterasi") != n_iter:
+        # Kalkulasi probabilitas berdasarkan distribusi yang sudah dibangun
+        # Gunakan distribusi frekuensi dari Total_Cup
+        frekuensi_total = int(dist_df["Frekuensi"].sum())
+        # Probabilitas cup >= target berdasarkan histogram nilai unik/kelas
+        if mode_distribusi == "Nilai Unik":
+            # Hit probabilitas dari distribusi nilai unik
+            target_vals = dist_df[dist_df["Nilai Total_Cup"] >= target_cup]
+            prob_melebihi = float(target_vals["Probabilitas"].sum()) if len(target_vals) > 0 else 0.0
+        else:
+            # Dari kelas interval
+            target_vals = dist_df[dist_df["Kelas Total_Cup"].apply(
+                lambda x: int(x.split(" - ")[1]) >= target_cup
+            )]
+            prob_melebihi = float(target_vals["Probabilitas"].sum()) if len(target_vals) > 0 else 0.0
+
+        st.session_state["mc_target_prob"] = prob_melebihi
+    else:
+        prob_melebihi = float(st.session_state["mc_target_prob"])
+
+    c5, c6 = st.columns(2)
+    c5.metric(f"Prob({target_cup} cup terjual)", f"{prob_melebihi:.2%}")
+    c6.metric("Iterasi terajut", f"{n_iter} kali")
+
+    # Histogram distribusi hasil simulasi
+    st.subheader("Distribusi Hasil Simulasi Monte Carlo")
+    fig_hist, ax_hist = plt.subplots(figsize=(8, 4))
+    ax_hist.hist(
+        hasil_df["Hasil Prediksi Cup Terjual"],
+        bins=max(1, int(np.sqrt(len(hasil_df)))),
+        color="#0ea5e9",
+        edgecolor="white",
+        alpha=0.8,
+    )
+    ax_hist.axvline(
+        rata_simulasi,
+        linestyle="--",
+        color="#dc2626",
+        linewidth=2,
+        label=f"Rata-rata: {rata_simulasi:,.2f}",
+    )
+    ax_hist.axvline(
+        target_cup,
+        linestyle=":",
+        color="#f59e0b",
+        linewidth=2,
+        label=f"Target: {target_cup}",
+    )
+    ax_hist.set_title(f"Distribusi {n_iter} Iterasi - {n_aktif} Hari Simulasi")
+    ax_hist.set_xlabel("Jumlah cup terjual")
+    ax_hist.set_ylabel("Frekuensi hari")
+    ax_hist.grid(axis="y", alpha=0.25)
+    ax_hist.legend()
+    fig_hist.tight_layout()
+    st.pyplot(fig_hist)
+    plt.close(fig_hist)
+
+    # Perbandingan rata-rata data asli vs simulasi
+    st.header("5. Perbandingan Data Asli vs Simulasi Monte Carlo")
+    rata_asli = float(df["Total_Cup"].mean())
+    selisih = rata_simulasi - rata_asli
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Rata-rata Data Asli (30 hari)", f"{rata_asli:,.2f} cup/hari")
@@ -456,8 +548,9 @@ def render_tab_monte_carlo(df: pd.DataFrame) -> None:
 
     st.markdown(
         f"""
-- Simulasi Monte Carlo selama **{n_aktif} hari** menghasilkan rata-rata **{rata_simulasi:,.2f} cup per hari**,
+- Simulasi Monte Carlo selama **{n_aktif} hari** dengan **{n_iter} iterasi** menghasilkan rata-rata **{rata_simulasi:,.2f} cup per hari**,
   berselisih **{selisih:+,.2f} cup** dibanding rata-rata data historis 30 hari (**{rata_asli:,.2f} cup per hari**).
+- Probabilitas penjualan melebihi **{target_cup} cup**: **{prob_melebihi:.2%}** dari distribusi historis.
 - Berbeda dengan regresi linear di Tab 1 yang mengikuti garis tren naik, Monte Carlo memodelkan variasi
   permintaan harian secara acak sesuai distribusi probabilitas historis.
 """
